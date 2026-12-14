@@ -72,7 +72,29 @@ ADR фиксирует архитектурное решение и причин
    ADR с `Supersedes:`.
 4. Заполнить секцию `## ADR-контекст` в design.md (манифест: какие
    in-force просмотрены, diverge, новые ADR). Обязательна, если есть
-   `docs/adr/` или change создаёт ADR.
+   `docs/adr/` или change создаёт ADR. Проверка машинная: `kit_spec.py
+   validate` выдаёт WARN, `archive` блокирует дефектную секцию; новые ADR
+   к archive должны быть `accepted`.
+
+## Формальная верификация
+
+Модель — **deterministic-first**:
+
+1. corpus lint (`check.py`) — схема, ссылки, supersession-граф, индекс,
+   freeze accepted;
+2. process lint (`kit_spec.py`) — `## ADR-контекст` в design, archive-гейты;
+3. scoped deterministic verification (`verify.py`) — assertions из
+   `docs/adr/verification.json`;
+4. semantic review — LLM/человек только для остатка, который не сводится к
+   deterministic проверке;
+5. runtime evidence — operator-checklist/MCP/UI/тесты, вне базового lint.
+
+`verification.json` — отдельный машиночитаемый реестр рядом с ADR, а не
+frontmatter внутри файлов: accepted ADR остаются иммутабельными. Реестр
+декларирует `affects`, deterministic `assertions`, а также необходимость
+`semantic`/`runtime` evidence. LLM не «утверждает» соответствие: он обязан
+вернуть `complies`, `violates` или `unknown` со ссылками на evidence;
+`unknown`/low-confidence маршрутизируется человеку. Нет evidence ≠ complies.
 
 ## Опциональные секции
 
@@ -100,10 +122,20 @@ ADR фиксирует архитектурное решение и причин
 
 ## Проверка
 
-`python tools/adr/check.py` — коды ADR001–012. FAIL: ADR005 (правка
-принятого, только `--diff`), ADR006 (битый `Supersedes`), ADR007
-(цикл/двойной/self-supersede); остальные WARN.
-Тулзы и коды: [tools/adr/README.md](../../tools/adr/README.md).
+```bash
+python tools/adr/check.py --strict --verify  # corpus + registry + assertions
+python tools/adr/verify.py                   # только deterministic assertions
+python tools/adr/check.py --diff             # freeze accepted против git HEAD
+```
+
+Схема: `Status` строго `proposed | accepted | deprecated` (legacy
+`superseded by` — переходное исключение ADR008), обязательны `**ID:**`, H1
+и непустое тело; дата `YYMMDD` должна быть валидной, slug — ASCII kebab-case.
+
+Error-severity блокирует через `check-changed.sh --strict-errors` /
+pre-commit: ADR005–007, ADR013–016, ADR020, ADR022. Warning-severity
+не блокирует коммит. Тулзы и коды:
+[tools/adr/README.md](../../tools/adr/README.md).
 
 ## Копирайт
 

@@ -24,6 +24,7 @@ def load(name):
 sys.path.insert(0, str(HERE))
 adr = load("adr")
 check = load("check")
+verify = load("verify")
 
 
 def write_adr(root: Path, name: str, body: str) -> Path:
@@ -51,7 +52,7 @@ class Fixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         # A accepted; B accepted supersede A; C accepted; D proposed supersede C
         write_adr(self.root, "260101-01-first.md", hdr(title="First"))
-        write_adr(self.root, "260102-01-second.md", hdr("accepted, part 2", "ADR-260101-01", "Second"))
+        write_adr(self.root, "260102-01-second.md", hdr("accepted", "ADR-260101-01", "Second"))
         write_adr(self.root, "260103-01-third.md", hdr(title="Third"))
         write_adr(self.root, "260104-01-fourth.md", hdr("proposed", "ADR-260103-01", "Fourth"))
 
@@ -269,6 +270,118 @@ class TestDiff(unittest.TestCase):
     def test_deleted_accepted_flagged(self):
         (self.root / "docs" / "adr" / "260101-01-acc.md").unlink()
         self.assertIn("error ADR005", self.run_check())
+
+
+class TestSchema(Fixture):
+    def run_check(self, *argv):
+        check._findings.clear()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = check.main(list(argv) + ["--adr-dir", str(self.root / "docs" / "adr"),
+                                          "--root", str(self.root)])
+        return rc, buf.getvalue()
+
+    def test_invalid_status(self):
+        write_adr(self.root, "260115-01-stat.md", hdr("done", title="Stat"))
+        _, out = self.run_check()
+        self.assertIn("error ADR013", out)
+
+    def test_missing_id(self):
+        body = hdr(title="NoId").replace("**ID:** PLACEHOLDER\n", "")
+        write_adr(self.root, "260116-01-noid.md", body)
+        _, out = self.run_check()
+        self.assertIn("error ADR014", out)
+
+    def test_bad_date_and_slug(self):
+        write_adr(self.root, "261332-01-BadSlug.md", hdr(title="Bad"))
+        _, out = self.run_check()
+        self.assertIn("невалидная календарная дата", out)
+        self.assertIn("не ASCII kebab-case", out)
+        self.assertIn("error ADR015", out)
+
+    def test_no_h1_and_empty_body(self):
+        write_adr(self.root, "260117-01-empty.md",
+                  "**ID:** ADR-260117-01\n**Status:** accepted\n")
+        _, out = self.run_check()
+        self.assertIn("error ADR016", out)
+
+    def test_duplicate_header_fields(self):
+        body = ("# Dup\n\n**ID:** ADR-260118-01\n**Status:** accepted\n"
+                "**Status:** accepted\n\nBody.\n")
+        write_adr(self.root, "260118-01-dup.md", body)
+        _, out = self.run_check()
+        self.assertIn("warning ADR017", out)
+
+
+class TestVerificationRegistry(Fixture):
+    def write_registry(self, text):
+        p = self.root / "docs" / "adr" / "verification.json"
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def run_check(self, *argv):
+        check._findings.clear()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = check.main(list(argv) + ["--adr-dir", str(self.root / "docs" / "adr"),
+                                          "--root", str(self.root)])
+        return rc, buf.getvalue()
+
+    def valid_registry(self, assertions="[]"):
+        return ('{"version": 1, "records": {"ADR-260102-01": '
+                '{"assertions": ' + assertions + '}}}')
+
+    def test_valid_registry_passes(self):
+        self.write_registry(self.valid_registry())
+        rc, out = self.run_check("--verify", "--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("ADR020", out)
+
+    def test_broken_registry_json(self):
+        self.write_registry('{broken')
+        rc, out = self.run_check("--strict")
+        self.assertEqual(rc, 1)
+        self.assertIn("error ADR020", out)
+
+    def test_unknown_target_warns(self):
+        self.write_registry('{"version": 1, "records": {"ADR-999999-99": {"semantic": {"required": true}}}}')
+        rc, out = self.run_check("--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning ADR021", out)
+
+    def test_path_absent_assertion_passes(self):
+        assertions = '[{"id":"x-absent","type":"path_absent","path":"x","because":"b"}]'
+        self.write_registry(self.valid_registry(assertions))
+        rc, out = self.run_check("--verify", "--strict")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("ADR022", out)
+
+    def test_path_absent_assertion_fails(self):
+        (self.root / "x").mkdir()
+        assertions = '[{"id":"x-absent","type":"path_absent","path":"x","because":"b"}]'
+        self.write_registry(self.valid_registry(assertions))
+        rc, out = self.run_check("--verify", "--strict")
+        self.assertEqual(rc, 1)
+        self.assertIn("error ADR022", out)
+
+    def test_regex_assertions(self):
+        target = self.root / "target.txt"
+        target.write_text("alpha\nbeta\n", encoding="utf-8")
+        assertions = ('[{"id":"rx-present","type":"regex_present","path":"target.txt","pattern":"^beta$"},'
+                      '{"id":"rx-absent","type":"regex_absent","path":"target.txt","pattern":"gamma"}]')
+        self.write_registry(self.valid_registry(assertions))
+        rc, out = self.run_check("--verify", "--strict")
+        self.assertEqual(rc, 0, out)
+
+    def test_verify_validate_only_does_not_execute(self):
+        (self.root / "x").mkdir()
+        assertions = '[{"id":"x-absent","type":"path_absent","path":"x"}]'
+        self.write_registry(self.valid_registry(assertions))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = verify.main(["--root", str(self.root), "--validate-only"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("ADR022", buf.getvalue())
 
 
 if __name__ == "__main__":

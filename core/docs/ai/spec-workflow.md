@@ -148,7 +148,9 @@ consumer-overlay ограничен whitelist'ом файлов выше.
   `Supersedes:`. Секция **«ADR-контекст»** — манифест просмотренных
   in-force, diverge и новых ADR (обязательна при `docs/adr/` или когда
   change создаёт ADR; при ревью — проверка соблюдения гейта, при
-  archive — повод поднять `proposed` → `accepted`).
+  archive — повод поднять `proposed` → `accepted`). Машинно: `validate`
+  выдаёт WARN за отсутствие/дефект секции, `archive` блокирует дефект;
+  все ID в строке «Новые ADR» должны существовать и быть `accepted`.
   Канон: [ADR-FORMAT.md](ADR-FORMAT.md) §In-force гейт design.
 
 ### tasks.md
@@ -182,6 +184,7 @@ consumer-overlay ограничен whitelist'ом файлов выше.
 | незакрытые `- [ ]` в `tasks.md` | отказ, `--force` обходит |
 | незакрытый `operator-checklist.md` | отказ, `--force` обходит |
 | `validate` FAIL | отказ, `--force` обходит |
+| дефект `## ADR-контекст` или новый ADR не `accepted` | отказ (process gate) |
 | цель `archive/YYYY-MM-DD-<id>` есть | отказ |
 | дельта без `specs/<cap>/` в библиотеке | WARN «sync?» (не блок) |
 

@@ -75,6 +75,7 @@ REQ_SECTION_RE = re.compile(r'^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements'
 REQ_RE = re.compile(r'^#### Requirement:', re.M)
 SCENARIO_RE = re.compile(r'^##### Scenario:', re.M)
 CAS_MARKER = '<!-- code-as-spec: render -->'
+ADR_ID_RE = re.compile(r'\bADR-(\d{6})-(\d{2})\b')
 COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 GENERATED_README = (
     '# specs/\n'
@@ -297,6 +298,108 @@ def change_report(specs, name):
 
 # ── validate ────────────────────────────────────────────────────────
 
+# ── ADR-контекст design/archive gates ─────────────────────────────
+
+def _adr_short(match):
+    return f'{match.group(1)}-{match.group(2)}'
+
+
+def adr_files(root):
+    """short id -> path для docs/adr/*.md; без формальной схемы имени."""
+    d = Path(root) / 'docs' / 'adr'
+    out = {}
+    if not d.is_dir():
+        return out
+    for p in d.glob('*.md'):
+        if p.name == 'README.md':
+            continue
+        m = re.match(r'^(\d{6})-(\d{2})-.+\.md$', p.name, re.I)
+        if m:
+            out[f'{m.group(1)}-{m.group(2)}'] = p
+    return out
+
+
+def _extract_section(text, heading):
+    m = re.search(rf'^##\s+{re.escape(heading)}\s*$', text, re.M)
+    if not m:
+        return None
+    rest = text[m.end():]
+    nxt = re.search(r'^##\s+', rest, re.M)
+    return rest[:nxt.start()] if nxt else rest
+
+
+def adr_context_info(specs, name):
+    """-> dict(required, section, lines, ids, new_ids, defects).
+
+    Обязательность: есть docs/adr/ у потребителя или артефакты change ссылаются
+    на канонический ADR. Исторический In-force не сравнивается с текущим
+    in-force — это снимок на момент дизайна.
+    """
+    root = specs.dir.parent
+    cdir = specs.change_dir(name)
+    design = cdir / 'design.md'
+    refs = set()
+    for artifact in ARTIFACTS:
+        p = cdir / f'{artifact}.md'
+        if p.is_file():
+            try:
+                refs |= {_adr_short(m) for m in ADR_ID_RE.finditer(
+                    p.read_text(encoding='utf-8', errors='replace'))}
+            except OSError:
+                pass
+    required = (root / 'docs' / 'adr').is_dir() or bool(refs)
+    info = {'required': required, 'section': None, 'lines': {}, 'ids': set(),
+            'new_ids': set(), 'defects': []}
+    if not required or not design.is_file():
+        return info
+    try:
+        text = design.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        info['defects'].append('design.md не читается')
+        return info
+    section = _extract_section(strip_comments(text), 'ADR-контекст')
+    if section is None:
+        info['defects'].append('нет секции ## ADR-контекст')
+        return info
+    info['section'] = section
+    pats = {
+        'in_force': r'^\s*-\s*In-force(?:\s+на\s+момент\s+дизайна)?\s*:\s*(.+?)\s*$',
+        'diverge': r'^\s*-\s*Diverge\s*:\s*(.+?)\s*$',
+        'new': r'^\s*-\s*Новые\s+ADR\s*:\s*(.+?)\s*$',
+    }
+    for key, pat in pats.items():
+        m = re.search(pat, section, re.M | re.I)
+        if not m:
+            info['defects'].append('нет строки ' +
+                                   {'in_force': 'In-force', 'diverge': 'Diverge',
+                                    'new': 'Новые ADR'}[key])
+        else:
+            info['lines'][key] = m.group(1)
+    ids = {_adr_short(m) for m in ADR_ID_RE.finditer(section)}
+    info['ids'] = ids
+    if 'new' in info['lines']:
+        info['new_ids'] = {_adr_short(m) for m in ADR_ID_RE.finditer(info['lines']['new'])}
+    files = adr_files(root)
+    for sid in sorted(ids):
+        if sid not in files:
+            info['defects'].append(f'ADR-{sid} не резолвится в docs/adr')
+    return info
+
+
+def adr_status(root, sid):
+    """Статус шапки ADR lower-case; None если файла/поля нет."""
+    p = adr_files(root).get(sid)
+    if not p:
+        return None
+    try:
+        head = '\n'.join(p.read_text(encoding='utf-8', errors='replace')
+                         .splitlines()[:60])
+    except OSError:
+        return None
+    m = re.search(r'^\s*\*\*\s*Status\s*:\s*\*\*\s*(.+?)\s*$', head, re.M | re.I)
+    return m.group(1).strip().rstrip('*').strip().lower() if m else None
+
+
 def load_local_rules(specs):
     """specs/rules.local.json — потребительский whitelist посторонних
     файлов/каталогов в changes и library. -> (rules, warn)."""
@@ -365,6 +468,9 @@ def validate_change(specs, name):
         fails_cap, warns_cap = validate_delta(cdir / 'specs' / cap / 'spec.md', cap)
         fails += fails_cap
         warns += warns_cap
+    adr_info = adr_context_info(specs, name)
+    for defect in adr_info['defects']:
+        warns.append('ADR-контекст: ' + defect)
     return fails, warns
 
 
@@ -770,6 +876,15 @@ def cmd_archive(a):
     refusals, overridden = [], []
 
     fails, wrns = validate_change(specs, name)
+    adr_info = adr_context_info(specs, name)
+    for defect in adr_info['defects']:
+        refusals.append('ADR-контекст: ' + defect)
+    root_docs = specs.dir.parent
+    for sid in sorted(adr_info['new_ids']):
+        status = adr_status(root_docs, sid)
+        if status != 'accepted':
+            refusals.append(f'новый ADR-{sid} не accepted '
+                            f'(status: {status or "не найден"})')
     if rep['implementation_notes']['exists']:
         refusals.append('implementation-notes.md существует — review и delete '
                         '(не архивируется; --force не обходит)')

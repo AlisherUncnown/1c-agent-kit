@@ -14,6 +14,14 @@
 - файл не читается или нет `**Status:**` — статус неизвестен          ADR010 warn
 - `**Supersedes:**` объявлен, но ID не распознан                      ADR011 warn
 - `**ID:**` в шапке не совпадает с именем файла                       ADR012 warn
+- статус вне enum proposed|accepted|deprecated                         ADR013 FAIL
+- нет `**ID:**` в шапке                                                ADR014 FAIL
+- невалидная дата YYMMDD или slug не ASCII kebab-case                  ADR015 FAIL
+- нет H1 или пустое тело решения                                       ADR016 FAIL
+- дубли полей ID/Status/Supersedes в шапке                             ADR017 warn
+- verification.json битый/невалиден по схеме                           ADR020 FAIL
+- verification.json ссылается на ADR вне in-force                      ADR021 warn
+- deterministic assertion verification.json failed (только --verify)   ADR022 FAIL
 
 Вывод (одна находка — строка):
 
@@ -22,17 +30,20 @@
 
 Корень: ищется docs/adr/ вверх от cwd или --root/--adr-dir.
 --diff: сверка с git HEAD (правки принятых ADR), exit != 0 при error.
+--strict: exit != 0 при любой error-severity находке; --verify: assertions.
 
 Запуск:
 
     python tools/adr/check.py
     python tools/adr/check.py src/... docs/...
     python tools/adr/check.py --diff
+    python tools/adr/check.py --strict --verify
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import subprocess
 import sys
@@ -40,6 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adr  # noqa: E402
+import verify  # noqa: E402
 
 FILENAME_RE = adr.FILENAME_RE
 CANON_REF_RE = re.compile(r"\bADR-(\d{6})-(\d{2})\b")
@@ -57,7 +69,17 @@ SEVERITY = {
     "ADR005": "error",
     "ADR006": "error",
     "ADR007": "error",
+    "ADR013": "error",
+    "ADR014": "error",
+    "ADR015": "error",
+    "ADR016": "error",
+    "ADR020": "error",
+    "ADR022": "error",
 }
+
+SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+STATUS_ENUM = {"proposed", "accepted", "deprecated"}
+HEADER_KEY_RE = re.compile(r"^\s*\*\*\s*(ID|Status|Supersedes)\s*:\s*\*\*", re.IGNORECASE)
 
 _findings: list[str] = []
 
@@ -145,6 +167,84 @@ def scan_file(path: Path, root: Path, catalog: dict[str, list[Path]]) -> None:
         if LEGACY_PATH_RE.search(line):
             emit(rel, line_no, "ADR004",
                  "legacy путь docs/adr/000N-… — используйте YYMMDD-XX-slug.md")
+
+
+def check_schema(records: list[adr.Adr], root: Path) -> None:
+    """Строгая схема шапки/минимального тела: ADR013–017."""
+    for r in records:
+        rel = _rel(r.path, root)
+        if r.unreadable:
+            continue
+        try:
+            lines = r.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+
+        status = (r.status or "").strip().lower()
+        legacy = r.legacy_superseded_by is not None
+        if r.status_declared and status not in STATUS_ENUM and not legacy:
+            emit(rel, None, "ADR013",
+                 f"Status {r.status!r} вне enum proposed|accepted|deprecated")
+        if not r.id_field:
+            emit(rel, None, "ADR014", "нет `**ID:**` в шапке")
+
+        try:
+            datetime.datetime.strptime(r.id.split("-", 1)[0], "%y%m%d")
+        except ValueError:
+            emit(rel, None, "ADR015", f"невалидная календарная дата в ID ADR-{r.id}")
+        if not SLUG_RE.fullmatch(r.slug):
+            emit(rel, None, "ADR015",
+                 f"slug {r.slug!r} не ASCII kebab-case ([a-z0-9-])")
+
+        if not r.title:
+            emit(rel, None, "ADR016", "нет H1 `# …` в шапке")
+        meaningful = []
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("# ") or stripped == "---":
+                continue
+            if adr.ANY_FIELD_RE.match(line):
+                continue
+            if stripped.startswith("<!--") or stripped.endswith("-->"):
+                continue
+            meaningful.append(stripped)
+        if not meaningful:
+            emit(rel, None, "ADR016", "пустое тело решения после шапки")
+
+        counts: dict[str, int] = {}
+        for line in lines[: adr.HEADER_SCAN_LINES]:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("# "):
+                continue
+            m = HEADER_KEY_RE.match(line)
+            if m:
+                key = m.group(1).lower()
+                counts[key] = counts.get(key, 0) + 1
+                continue
+            if adr.ANY_FIELD_RE.match(line):
+                continue
+            break
+        duplicated = sorted(k for k, n in counts.items() if n > 1)
+        if duplicated:
+            emit(rel, None, "ADR017",
+                 "дублируются поля шапки: " + ", ".join(duplicated))
+
+
+def check_registry(root: Path, run_assertions: bool = False) -> None:
+    """Verification registry: schema ADR020/021; assertions ADR022."""
+    data, issues = verify.load_registry(root)
+    for issue in issues:
+        emit("docs/adr/verification.json", None, issue.code, issue.message)
+    if data is None or not run_assertions:
+        return
+    results, _ = verify.collect_results(root)
+    for result in results:
+        if result.passed:
+            continue
+        tail = f" — {result.because}" if result.because else ""
+        emit("docs/adr/verification.json", None, "ADR022",
+             f"ADR-{result.adr_id}/{result.assertion_id}: {result.message} "
+             f"({result.type} {result.path}){tail}")
 
 
 def check_graph(records: list[adr.Adr], root: Path) -> None:
@@ -239,6 +339,22 @@ def check_index(adr_dir: Path, root: Path) -> None:
              "таблица индекса устарела — `adr index --write`")
 
 
+def _has_real_git_change(root: Path, path: str) -> bool:
+    """Есть ли фактический diff по пути (stat-dirty статус не считается правкой)."""
+    checks = (
+        ["git", "diff", "--quiet", "HEAD", "--", path],
+        ["git", "diff", "--cached", "--quiet", "HEAD", "--", path],
+    )
+    for cmd in checks:
+        try:
+            proc = subprocess.run(cmd, cwd=root, capture_output=True)
+        except OSError:
+            return True
+        if proc.returncode == 1:
+            return True
+    return False
+
+
 def check_diff(root: Path, a_dir: Path) -> None:
     """ADR005: правка/удаление/ренейм принятого ADR.
 
@@ -252,7 +368,8 @@ def check_diff(root: Path, a_dir: Path) -> None:
         out = subprocess.run(
             ["git", "-c", "core.quotepath=false", "status", "--porcelain",
              "--", rel_dir],
-            cwd=root, capture_output=True, text=True, check=True,
+            cwd=root, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         emit(rel_dir, None, "ADR005", f"git status недоступен: {exc}")
@@ -270,9 +387,12 @@ def check_diff(root: Path, a_dir: Path) -> None:
         try:
             head = subprocess.run(
                 ["git", "show", f"HEAD:{path}"],
-                cwd=root, capture_output=True, text=True, check=True,
+                cwd=root, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", check=True,
             ).stdout
         except subprocess.CalledProcessError:
+            continue
+        if not _has_real_git_change(root, path):
             continue
         # Та же модель шапки, что у adr.py — иначе freeze-парсер расходится.
         h = adr.parse_header(head.splitlines())
@@ -302,6 +422,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="сверка с git HEAD: правки принятых ADR → error, exit!=0")
     parser.add_argument("--skip-prefix", action="append", default=[],
                         help="префикс пути для пропуска сканирования (repeatable)")
+    parser.add_argument("--strict", action="store_true",
+                        help="exit 1 при любой error-severity находке")
+    parser.add_argument("--verify", action="store_true",
+                        help="выполнить deterministic assertions verification.json")
     args = parser.parse_args(argv)
 
     global _extra_skip
@@ -315,8 +439,10 @@ def main(argv: list[str] | None = None) -> int:
     catalog = load_catalog(a_dir, root)
 
     records = adr.load(a_dir)
+    check_schema(records, root)
     check_graph(records, root)
     check_index(a_dir, root)
+    check_registry(root, run_assertions=args.verify)
     if args.diff:
         check_diff(root, a_dir)
 
@@ -337,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         scan_file(p, root, catalog)
 
     has_error = any(": error " in f for f in _findings)
-    return 1 if args.diff and has_error else 0
+    return 1 if (args.diff or args.strict) and has_error else 0
 
 
 if __name__ == "__main__":

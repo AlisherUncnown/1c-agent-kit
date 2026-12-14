@@ -273,6 +273,78 @@ class ArchiveTest(TempConsumer):
         self.assertFalse((target / '.openspec.yaml').exists())
 
 
+class AdrContextGateTest(TempConsumer):
+    def setUp(self):
+        super().setUp()
+        self.init_specs()
+        self.new_change()
+        self.write_tasks('my-change', ['- [x] done'])
+        adr_dir = self.tmp / 'docs' / 'adr'
+        adr_dir.mkdir(parents=True)
+        (adr_dir / '260101-01-base.md').write_text(
+            '# Base\n\n**ID:** ADR-260101-01\n**Status:** accepted\n\nBody.\n')
+
+    def write_design(self, text):
+        (self.tmp / 'specs' / 'changes' / 'my-change' / 'design.md').write_text(
+            text, encoding='utf-8')
+
+    def valid_design(self, new_line='Новые ADR: нет'):
+        return ('# Design\n\n## ADR-контекст\n\n'
+                '- In-force на момент дизайна: ADR-260101-01\n'
+                '- Diverge: нет\n'
+                f'- {new_line}\n\n## Open Questions\n\nнет\n')
+
+    def validate(self):
+        return run(ks.cmd_validate, root=str(self.tmp), spec_root=None,
+                   name='my-change', all=False, archive=False)
+
+    def archive(self, force=False):
+        return run(ks.cmd_archive, root=str(self.tmp), spec_root=None,
+                   name='my-change', force=force)
+
+    def test_validate_missing_context_warns_not_fails(self):
+        self.write_design('# Design\n\n## Open Questions\n\nнет\n')
+        rc, out = self.validate()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('WARN my-change: ADR-контекст: нет секции', out)
+
+    def test_validate_valid_context(self):
+        self.write_design(self.valid_design())
+        rc, out = self.validate()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn('ADR-контекст:', out)
+
+    def test_validate_unknown_ref_warns(self):
+        self.write_design(self.valid_design().replace('ADR-260101-01', 'ADR-999999-99'))
+        rc, out = self.validate()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('не резолвится', out)
+
+    def test_archive_missing_context_refuses(self):
+        self.write_design('# Design\n\n## Open Questions\n\nнет\n')
+        rc, out = self.archive(force=True)
+        self.assertEqual(rc, 1)
+        self.assertIn('ADR-контекст: нет секции', out)
+
+    def test_archive_new_adr_must_be_accepted(self):
+        adr_dir = self.tmp / 'docs' / 'adr'
+        (adr_dir / '260102-01-new.md').write_text(
+            '# New\n\n**ID:** ADR-260102-01\n**Status:** proposed\n\nBody.\n')
+        self.write_design(self.valid_design('Новые ADR: ADR-260102-01'))
+        rc, out = self.archive()
+        self.assertEqual(rc, 1)
+        self.assertIn('ADR-260102-01 не accepted', out)
+
+    def test_archive_new_adr_accepted_ok(self):
+        adr_dir = self.tmp / 'docs' / 'adr'
+        (adr_dir / '260102-01-new.md').write_text(
+            '# New\n\n**ID:** ADR-260102-01\n**Status:** accepted\n\nBody.\n')
+        self.write_design(self.valid_design('Новые ADR: ADR-260102-01'))
+        rc, out = self.archive()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('Archive Complete', out)
+
+
 class CleanLegacyTest(TempConsumer):
     def setUp(self):
         super().setUp()
