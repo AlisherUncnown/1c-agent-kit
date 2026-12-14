@@ -11,7 +11,7 @@ Layout (канон):
     specs/<cap>/spec.md           библиотека слитых спек (capability dirs)
     specs/changes/<id>/           активный change
         proposal.md design.md tasks.md
-        operator-checklist.md      (опц.; не в прогрессе, блокирует archive)
+        operator-checklist.md      (опц.; не в прогрессе, не блокирует archive)
         implementation-notes.md    (опц.; жёстко блокирует archive)
         specs/<cap>/spec.md        дельты (зеркалит путь библиотеки)
     specs/changes/archive/YYYY-MM-DD-<id>/
@@ -894,8 +894,9 @@ def cmd_archive(a):
             f'незакрытые задачи: {t["total"] - t["done"]}/{t["total"]}')
     oc = rep['operator_checklist']
     if oc.get('open'):
-        (overridden if force else refusals).append(
-            f'незакрытый operator-checklist: {oc["open"]} пунктов')
+        wrns.append(
+            f'незакрытый operator-checklist: {oc["open"]} пунктов '
+            '(не блокирует archive — проверки оператора после)')
     if fails:
         (overridden if force else refusals).append(
             f'validate FAIL: {len(fails)} ({"; ".join(fails[:3])})')

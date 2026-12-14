@@ -47,12 +47,10 @@ from conversation context. If vague or ambiguous you MUST prompt for available c
      (`kit_spec.py archive` откажет без `--force`)
 
    **If `operator-checklist.md` exists with unchecked items:**
-   - `operator-checklist.md` НЕ входит в прогресс — это ручные проверки
-     оператора (smoke, стековые проверки), но блокирует archive.
-   - Display the file contents in chat
-   - Use **AskUserQuestion tool**: «Есть незакрытые ручные проверки (N пунктов).
-     Архивировать как есть / отложить архивацию до проверки?»
-   - «Как есть» → archive с `--force`
+   - `operator-checklist.md` НЕ входит в прогресс и **не блокирует archive** (WARN
+     инструмента) — это ручные проверки оператора (smoke, стековые проверки).
+   - Display the file contents / open items in chat as a warning; continue to
+     archive without `--force` and without asking.
 
 3. **Sync delta specs (default)**
 
@@ -100,8 +98,8 @@ from conversation context. If vague or ambiguous you MUST prompt for available c
    ```bash
    python harness/tools/kit-spec/kit_spec.py archive "<name>"
    ```
-   Гейты инструмента: незакрытые tasks/operator-checklist/validate-FAIL →
-   отказ (обход — `--force` только после подтверждений шага 2);
+   Гейты инструмента: незакрытые tasks/validate-FAIL → отказ (обход — `--force`
+   только после подтверждений шага 2); operator-checklist → WARN, не блокирует;
    `implementation-notes.md` → жёсткий отказ; цель архива существует → отказ
    (suggest renaming existing archive or using different date).
 
@@ -137,6 +135,7 @@ All tasks complete.
 
 **Warnings:**
 - Archived with 3 incomplete tasks
+- Archived with 2 open operator-checklist items
 - Delta spec sync was skipped (user chose to skip)
 
 Review the archive if this was not intentional.

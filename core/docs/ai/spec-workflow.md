@@ -161,7 +161,7 @@ consumer-overlay ограничен whitelist'ом файлов выше.
 - **Только агентские задачи.** Ручное тестирование, проверки в целевом
   runtime, задачи оператора — в `operator-checklist.md` (заголовок
   `# Оператор: ручная проверка`, чекбоксы `- [ ]`). Не входит в прогресс
-  tasks.md, но незакрытые пункты блокируют archive.
+  tasks.md и archive не блокирует (WARN; оператор проверяет после).
 - code-as-spec: если change затрагивает код продукта — шаги на анкеры
   REQUIREMENT/MODULE_CONTRACT/VERIFIED-BY (см. [code-as-spec.md](code-as-spec.md)
   и binding стека).
@@ -182,7 +182,7 @@ consumer-overlay ограничен whitelist'ом файлов выше.
 | --- | --- |
 | `implementation-notes.md` существует | жёсткий отказ (review + delete; `--force` не обходит) |
 | незакрытые `- [ ]` в `tasks.md` | отказ, `--force` обходит |
-| незакрытый `operator-checklist.md` | отказ, `--force` обходит |
+| незакрытый `operator-checklist.md` | WARN, не блокирует (проверки оператора после) |
 | `validate` FAIL | отказ, `--force` обходит |
 | дефект `## ADR-контекст` или новый ADR не `accepted` | отказ (process gate) |
 | цель `archive/YYYY-MM-DD-<id>` есть | отказ |

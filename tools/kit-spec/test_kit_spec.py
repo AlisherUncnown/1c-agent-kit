@@ -251,14 +251,17 @@ class ArchiveTest(TempConsumer):
         self.assertEqual(rc, 0, out)
         self.assertIn('Archive Complete', out)
 
-    def test_archive_operator_checklist_refuses(self):
+    def test_archive_operator_checklist_warns(self):
         self._close_tasks()
         p = self.tmp / 'specs' / 'changes' / 'my-change' / 'operator-checklist.md'
         p.write_text('# Оператор\n\n- [ ] smoke\n')
         rc, out = run(ks.cmd_archive, root=str(self.tmp), spec_root=None,
                       name='my-change', force=False)
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0, out)
         self.assertIn('operator-checklist', out)
+        self.assertIn('WARN', out)
+        adir = self.tmp / 'specs' / 'changes' / 'archive'
+        self.assertEqual(len(list(adir.iterdir())), 1)
 
     def test_archive_drops_openspec_yaml(self):
         self._close_tasks()

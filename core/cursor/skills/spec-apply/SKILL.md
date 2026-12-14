@@ -134,10 +134,10 @@ from conversation context. If vague or ambiguous you MUST prompt for available c
    - Tasks completed this session
    - Overall progress: "N/M tasks complete"
    - If `implementation-notes.md` exists: path and one-line hint (review before archive; file is not archived)
-   - If `operator-checklist.md` exists: вывести его содержимое в чат и явно спросить
-     оператора по незакрытым пунктам (файл не входит в прогресс tasks.md, но блокирует
-     archive — см. `spec-archive`)
-   - If all done: suggest archive (но только если operator-checklist тоже закрыт)
+   - If `operator-checklist.md` exists: вывести его содержимое в чат с пометкой, что это
+     ручные проверки оператора (не входят в прогресс tasks.md и не блокируют archive —
+     WARN, см. `spec-archive`)
+   - If all done: suggest archive
    - If paused: explain why and wait for guidance
 
 **Output During Implementation**
@@ -168,8 +168,8 @@ Working on task 4/7: <task description>
 ...
 
 All tasks complete! Invoke skill `spec-archive` to archive this change.
-If `operator-checklist.md` exists with unchecked items — operator must complete
-manual verification first (smoke tests, stack checks). Archive is blocked until then.
+If `operator-checklist.md` exists with unchecked items — напомнить оператору про
+ручные проверки (smoke tests, stack checks); они не блокируют archive.
 ```
 
 **Output On Pause (Issue Encountered)**

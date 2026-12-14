@@ -23,7 +23,7 @@
       "id": "spec-manual-archive",
       "match": "\\b(mv|move|Move-Item)\\b[^|;&\\n]*\\b(specs|openspec)[/\\\\]changes[/\\\\](?!archive[/\\\\])",
       "action": "warn",
-      "message": "Архивация change — через kit_spec.py archive (там гейты: tasks, operator-checklist, implementation-notes). Канон: harness/core/docs/ai/spec-workflow.md."
+      "message": "Архивация change — через kit_spec.py archive (там гейты: tasks, implementation-notes; operator-checklist — WARN). Канон: harness/core/docs/ai/spec-workflow.md."
     },
     {
       "id": "rtk-init",
