@@ -605,7 +605,9 @@ Zed/ACP — `node harness/pi/scripts/patch-pi-acp-session-title.mjs`.
 
 Core: `core/tools/sandbox`, `core/tools/docs-links` (граф ссылок
 документации: битые ссылки и достижимость от `AGENTS.md`,
-[README](core/tools/docs-links/README.md)), `core/tools/git-partial-stage.py`.
+[README](core/tools/docs-links/README.md)), `core/tools/arch-rules` (валидатор
+каталога архитектурных правил: [README](core/tools/arch-rules/README.md)),
+`core/tools/git-partial-stage.py`.
 Стек `1c`: `stacks/1c/tools/bsl-check`, `stacks/1c/tools/load-changed-files`,
 `stacks/1c/tools/mcp-call` (JSON-RPC к MCP-серверам 1С, в т.ч. streamable HTTP),
 `stacks/1c/tools/answer42` (UI 1С через клиент тестирования:

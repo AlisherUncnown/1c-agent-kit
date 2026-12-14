@@ -33,7 +33,8 @@
       "include": [
         "sandbox",
         "docs-links",
-        "adr"
+        "adr",
+        "arch-rules"
       ],
       "local_manifest": ".kit/local-tools.txt"
     },

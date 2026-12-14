@@ -62,8 +62,10 @@
 
 Каждый каталог с **несколькими** `.md` держит `README.md` — индекс, не эссе.
 
-- `docs/README.md` — карта `ai` / `human` / `adr` / `analytics`.
+- `docs/README.md` — карта `ai` / `human` / `adr` / `analytics` / `architecture`.
 - `docs/adr/README.md` — таблица ID / файл / status / кратко.
+- `docs/architecture/README.md` — модель каталога архитектурных правил;
+  `rules.json` — машинный источник, `coverage.md` — generated report.
 - `docs/analytics/README.md` — три реестра + граница с `ROLES.md` / `CONTEXT.md`.
 - `docs/ai/README.md` у потребителя — **не** обязателен: канон срезов kit уже
   в [README.md](README.md). Имеет смысл, если много addenda.
