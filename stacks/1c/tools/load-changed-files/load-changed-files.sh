@@ -792,6 +792,9 @@ ibcmd_run() {
     log "INFO" "Выполнение команды (ibcmd, $label): $cmd"
     : > "$LOAD_LOG_FILE"
     run_1c_command "$cmd"
+    local _rc=$?
+    ibcmd_check_log_errors "$_rc" "$label"
+    return $?
 }
 
 # true, если в списке conf есть Configuration.xml и partial не форсирован:
@@ -834,10 +837,15 @@ ibcmd_import_conf() {
         log "INFO" "Выполнение команды (ibcmd, импорт conf, один файл через argv): $cmd"
         : > "$LOAD_LOG_FILE"
         run_1c_command "$cmd"
+        local _rc=$?
+        ibcmd_check_log_errors "$_rc" "импорт conf (один файл)"
         return $?
     fi
 
-    listfile="$repo_path/.tmp/ibcmd-filelist.lst"
+    # Уникальный на прогон список: общий .tmp/ibcmd-filelist.lst перетирался
+    # параллельными загрузчиками — ibcmd получал чужую дельту и откатывал импорт.
+    listfile="$repo_path/.tmp/ibcmd-filelist.${LOAD_TS_START:-0}.$$.lst"
+    _IBCMD_LISTFILE="$listfile"
     # ibcmd читает список путей из stdin как Windows ANSI (CP1251), не UTF-8 —
     # кириллицу в путях конвертируем UTF-8 → CP1251 (см. docs/ai/load-config-to-dev.md)
     local listfile_src="${listfile}.utf8"
@@ -863,6 +871,10 @@ ibcmd_import_conf() {
     log "INFO" "Выполнение команды (ibcmd, импорт conf по списку через stdin): $cmd"
     : > "$LOAD_LOG_FILE"
     run_1c_command "$cmd"
+    local _rc=$?
+    rm -f -- "$listfile" "$listfile_src"
+    _IBCMD_LISTFILE=""
+    ibcmd_check_log_errors "$_rc" "импорт conf"
     return $?
 }
 
@@ -923,6 +935,37 @@ read_1c_log_text() {
     else
         cat "$log_file"
     fi
+}
+
+# ibcmd может вернуть код 0 даже при проваленном импорте/apply: ошибки видны
+# только в логе (`[ERROR] ...`, «... завершен с ошибкой»). Считать такой прогон
+# успешным нельзя — иначе скрипт пишет ложный «УСПЕХ» и кэш хешей, а ИБ остаётся
+# на старой конфигурации.
+# Возвращает код исходной команды, а при rc=0 и ошибках в логе — 1.
+ibcmd_check_log_errors() {
+    local rc="$1" label="${2:-ibcmd}" log_file="${3:-$LOAD_LOG_FILE}"
+    local text err_lines err_count
+    [[ $rc -ne 0 ]] && return $rc
+    [[ -f "$log_file" && -s "$log_file" ]] || return 0
+    text=$(read_1c_log_text "$log_file" 2>/dev/null || true)
+    err_lines=$(printf '%s\n' "$text" \
+        | grep -iE '\[ERROR[[:space:]]*\]|\[FATAL[[:space:]]*\]|заверш[её]н[оаы]?[[:space:]]+с[[:space:]]+ошибкой|завершил[а-я]*[[:space:]]+с[[:space:]]+ошибкой|completed with errors?|finished with errors?' \
+        | head -10 || true)
+    if [[ -n "$err_lines" ]]; then
+        err_count=$(printf '%s\n' "$err_lines" | grep -c . || true)
+        log "ERROR" "ibcmd ($label): код возврата 0, но в логе есть ошибки ($err_count) — прогон НЕУСПЕШЕН"
+        while IFS= read -r err_line; do
+            [[ -n "$err_line" ]] && log "ERROR" "  $err_line"
+        done <<< "$err_lines"
+        return 1
+    fi
+    # Нет ни ошибок, ни подтверждения успеха (лог пуст/оборван/незнакомый формат):
+    # не валим вслепую (другие версии/локали платформы), но громко предупреждаем.
+    if ! printf '%s\n' "$text" \
+        | grep -qE 'успешно заверш[её]н|не требуется|successfully completed|not required'; then
+        log "WARN" "ibcmd ($label): код возврата 0, но в логе нет подтверждения успеха — проверьте $log_file"
+    fi
+    return 0
 }
 
 # Причина конфликта сеансов, найденная `log_has_http_clients`:
@@ -1542,6 +1585,7 @@ load_history_write() {
 # на любом выходе (успех/ошибка/Ctrl+C), чтобы не оставлять незаигноренный
 # артефакт в корне репозитория.
 _LIST_OUTPUT_FILE=""
+_IBCMD_LISTFILE=""
 cleanup_changed_files_list() {
     if [[ -n "${_LIST_OUTPUT_FILE:-}" ]]; then
         rm -f -- "$_LIST_OUTPUT_FILE"
@@ -1558,6 +1602,10 @@ cleanup_temp_files() {
     release_ibsrv_hold
     # Журнал загрузок пишем ДО снятия temp-файлов (списки читаются из них).
     load_history_write
+    if [[ -n "${_IBCMD_LISTFILE:-}" ]]; then
+        rm -f -- "$_IBCMD_LISTFILE" "${_IBCMD_LISTFILE}.utf8" 2>/dev/null || true
+        _IBCMD_LISTFILE=""
+    fi
     local d
     for d in "$PWD" "${repo_path:-$PWD}"; do
         [[ -n "$d" && -d "$d" ]] || continue
@@ -3404,10 +3452,7 @@ if [[ "$has_conf_changes" == "true" ]]; then
             # каталог передаётся позиционным аргументом. Вариант `import files`
             # (только с `--base-dir=` и списком файлов) — это частичный импорт.
             # `--no-check` поддерживает только `import files`, поэтому здесь не передаём.
-            fr_cmd="\"$IBCMD_CMD\" infobase config import $IBCMD_DB_ARGS $IBCMD_AUTH \"$CONFIG_PATH_CMD\" > \"$LOAD_LOG_FILE\" 2>&1"
-            log "INFO" "Выполнение команды (ibcmd, полная загрузка conf): $fr_cmd"
-            : > "$LOAD_LOG_FILE"
-            run_1c_command "$fr_cmd"
+            ibcmd_run "полная загрузка conf" infobase config import $IBCMD_DB_ARGS $IBCMD_AUTH "\"$CONFIG_PATH_CMD\""
             load_exit_code=$?
         else
             LOAD_COMMAND="/LoadConfigFromFiles \"$CONFIG_PATH_CMD\" -Format Hierarchical -updateConfigDumpInfo"
@@ -3431,17 +3476,23 @@ if [[ "$has_conf_changes" == "true" ]]; then
         rm -f temp_changed_files.txt temp_changed_extensions.txt
         exit $load_exit_code
     fi
+    # Кэш хешей conf обновляем ТОЛЬКО после успешного apply (или успешной
+    # загрузки designer без -U — там конфигурация уже в ИБ). Готовим список
+    # сейчас, а запись откладываем до конца UpdateDB (см. _CONF_CACHE_PENDING).
+    _CONF_CACHE_PENDING=""
     if [[ "$FULL_RESYNC" == "true" ]]; then
         timing_mark "кэш conf после full-resync"
-        build_conf_cache_seed_from_git_dirty temp_full_resync_cache_seed.txt
-        if [[ -s temp_full_resync_cache_seed.txt ]]; then
-            seed_count=$(wc -l < temp_full_resync_cache_seed.txt | tr -d ' ')
-            log "INFO" "Full-resync: запись кэша хешей для $seed_count dirty conf путей (Module.bsl+Forms)"
-            update_conf_files_cache temp_full_resync_cache_seed.txt "$repo_path" "$CONFIG_PATH_ABS"
+        if [[ "$LOAD_ENGINE" == "ibcmd" && "$UPDATE_DB" != "true" ]]; then
+            log "WARN" "Кэш хешей conf не обновляется: full-resync без -U (ibcmd не применял конфигурацию)."
+            log "WARN" "Иначе файлы, чей импорт не доехал до базы, будут пропускаться следующими запусками."
         else
-            log "INFO" "Full-resync: dirty conf нет — seed кэша хешей пропущен"
+            build_conf_cache_seed_from_git_dirty temp_full_resync_cache_seed.txt
+            if [[ -s temp_full_resync_cache_seed.txt ]]; then
+                _CONF_CACHE_PENDING="full"
+            else
+                log "INFO" "Full-resync: dirty conf нет — seed кэша хешей пропущен"
+            fi
         fi
-        rm -f temp_full_resync_cache_seed.txt
     else
         : > temp_cache_update_list.txt
         if [[ -s temp_changed_files.txt ]]; then
@@ -3461,14 +3512,12 @@ if [[ "$has_conf_changes" == "true" ]]; then
                 log "WARN" "Кэш хешей conf не обновляется: загрузка без -U (ibcmd не применял конфигурацию)."
                 log "WARN" "Иначе файлы, чей импорт не доехал до базы, будут пропускаться следующими запусками."
             else
-                update_conf_files_cache temp_cache_update_list.txt "$repo_path" "$CONFIG_PATH_ABS"
+                _CONF_CACHE_PENDING="list"
             fi
         fi
-        rm -f temp_cache_update_list.txt temp_cache_update_list.uniq
     fi
     timing_mark "загрузка conf (${file_count} файлов)"
 fi
-rm -f temp_rewritten_form_modules.txt
 
 # Выполняем загрузку измененных расширений целиком (без listFile)
 if [[ "$has_extension_changes" == "true" ]]; then
@@ -3610,6 +3659,15 @@ if [[ "$UPDATE_DB" == "true" ]]; then
             rm -f temp_changed_files.txt temp_changed_extensions.txt
             exit $update_db_exit_code
         fi
+        # Дешёвая проба ложного успеха: после импорта изменённых файлов conf
+        # apply обязан применить конфигурацию. «Не требуется» здесь — признак
+        # того, что импорт мог откатиться (раньше это давало зелёный лог).
+        if [[ "$LOAD_ENGINE" == "ibcmd" && "$has_conf_changes" == "true" ]] \
+            && read_1c_log_text "$LOAD_LOG_FILE" 2>/dev/null \
+                | grep -q 'Обновление конфигурации базы данных не требуется'; then
+            log "WARN" "apply основной конфигурации ответил «не требуется» после импорта conf ($file_count файлов) —"
+            log "WARN" "возможно, импорт не применился; проверьте фактическое состояние ИБ/поколение конфигурации."
+        fi
     fi
 
     # Файловая ИБ слота: load под root ломает владельца temp-файлов для www-data.
@@ -3632,6 +3690,24 @@ if [[ "$UPDATE_DB" == "true" ]]; then
     fi
     timing_mark "UpdateDBCfg"
 fi
+
+# Запись кэша хешей conf — только после успешного apply/загрузки. Если выше
+# был exit на ошибке, сюда не доходим; откатившийся import не оставит ложных
+# отметок, из-за которых файлы навсегда пропускаются следующими загрузками.
+if [[ "${_CONF_CACHE_PENDING:-}" == "full" ]]; then
+    if [[ -s temp_full_resync_cache_seed.txt ]]; then
+        seed_count=$(wc -l < temp_full_resync_cache_seed.txt | tr -d ' ')
+        log "INFO" "Full-resync: запись кэша хешей для $seed_count dirty conf путей (Module.bsl+Forms)"
+        update_conf_files_cache temp_full_resync_cache_seed.txt "$repo_path" "$CONFIG_PATH_ABS"
+    fi
+elif [[ "${_CONF_CACHE_PENDING:-}" == "list" ]]; then
+    if [[ -s temp_cache_update_list.txt ]]; then
+        update_conf_files_cache temp_cache_update_list.txt "$repo_path" "$CONFIG_PATH_ABS"
+    fi
+fi
+_CONF_CACHE_PENDING=""
+rm -f temp_rewritten_form_modules.txt temp_full_resync_cache_seed.txt \
+    temp_cache_update_list.txt temp_cache_update_list.uniq
 
 # Поднимаем Apache, если останавливали до LoadConfigFromFiles.
 # При UPDATE_DB=true chown уже выполнен в блоке UpdateDBCfg; без UpdateDB — делаем здесь.
