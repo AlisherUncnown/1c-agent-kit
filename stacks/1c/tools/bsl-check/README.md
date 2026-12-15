@@ -146,7 +146,11 @@ python harness/stacks/1c/tools/bsl-check/check-bsl.py \
   `bsl-language-server.json` и mode `analyze`).
 - **Exit codes**: write → `0` при успехе записи, `2` при ошибке; diff →
   `1` только при **new errors**, `0` при new warnings/existing/fixed/moved,
-  `2` при missing/corrupt/stale baseline или scope mismatch.
+  `2` при missing/corrupt/stale baseline или scope mismatch. Exit `0` — это
+  «0 new errors», не обязательно «0 new diagnostics»; evidence разделяет
+  `summary.new` и `summary.new_errors`.
+- **Shared checkout**: diff сравнивает состояние scope, а не авторство агента;
+  чужие правки между snapshot и diff могут дать `new`.
 - **Newly-created / deleted файлы**: новый файл в scope → rc `2`
   (проверяй его отдельным plain mode); удалённый вход → rc `2` fail-closed.
 - Text diff — секции `NEW`/`FIXED`/`MOVED`/`EXISTING` + summary; JSON —

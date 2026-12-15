@@ -48,6 +48,8 @@ class TestNormalize(unittest.TestCase):
         inside.write_text("x", encoding="utf-8")
         rel = bd.normalize_repo_path(inside, root)
         self.assertEqual(rel, "conf/A/Module.bsl")
+        rel_from_string = bd.normalize_repo_path(str(inside), root)
+        self.assertEqual(rel_from_string, "conf/A/Module.bsl")
 
     def test_normalize_repo_path_outside_root(self):
         root = Path(tempfile.mkdtemp())
@@ -73,6 +75,25 @@ class TestNormalize(unittest.TestCase):
         # whitespace normalization — одинаковый fingerprint
         c = diag(message="  boom\t ")
         self.assertEqual(bd.diagnostic_fingerprint(a), bd.diagnostic_fingerprint(c))
+
+    def test_fingerprint_preserves_digits_objects_and_ids(self):
+        """Normalization консервативна: только whitespace, не semantic tokens."""
+        base = diag(message="REQ-10: объект яя_Абв, ставка 20%")
+        self.assertEqual(
+            bd.diagnostic_fingerprint(base),
+            bd.diagnostic_fingerprint(
+                diag(message="  REQ-10:\tобъект   яя_Абв, ставка 20%\n")
+            ),
+        )
+        for changed in (
+            "REQ-11: объект яя_Абв, ставка 20%",
+            "REQ-10: объект яя_Абг, ставка 20%",
+            "REQ-10: объект яя_Абв, ставка 21%",
+        ):
+            self.assertNotEqual(
+                bd.diagnostic_fingerprint(base),
+                bd.diagnostic_fingerprint(diag(message=changed)),
+            )
 
     def test_canonical_scope_sorted_unique(self):
         scope = bd.canonical_scope(

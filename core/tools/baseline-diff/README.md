@@ -65,6 +65,11 @@ fingerprint = (path или <global>, code, lowercase(severity), normalize_ws(mes
 изменил текст diagnostic, fingerprint меняется → старая `fixed` + новая
 `new` (documented limitation v1).
 
+Normalization консервативная: `normalize_ws` схлопывает только whitespace.
+Цифры, имена объектов, идентификаторы, регистр и пунктуация в `message`
+сохраняются и различают fingerprint; path separators и repo-root в stored
+diagnostics уже канонизированы до fingerprint.
+
 Алгоритм `diff_diagnostics` — двухуровневый, multiset-safe:
 
 1. multisets по `(fingerprint, line, column)`; совпавшие occurrence → `existing`;
@@ -76,7 +81,9 @@ fingerprint = (path или <global>, code, lowercase(severity), normalize_ws(mes
 
 Ограничение эвристики: старая diagnostic удалена + новая с тем же
 fingerprint в другом месте того же файла — engine не доказывает, что это
-разные случаи. Принято в v1.
+разные случаи, и может классифицировать пару как `moved`/`existing`.
+Совпадение после line shift — state matching, а не доказательство авторства
+или semantic identity конкретного нарушения. Принято в v1.
 
 ## Strict scope v1
 
@@ -95,6 +102,11 @@ Scope identity описывает входные roots, но не доказыв
 closure (ambient inputs `spec-lint` — глобальный id-index, specs, ADR —
 могут легально менять diagnostics без смены scope hash).
 
+Baseline diff сравнивает **состояние scope между snapshot и current run**, но
+не авторство агента. В dirty shared checkout чужие правки между snapshot и
+diff могут легально дать `new`; evidence обязан фиксировать scope, base/HEAD
+и dirty-state контекст, а не читать diff как «все new создал этот агент».
+
 ## Exit semantics (адаптеры)
 
 - `--write-baseline FILE` — analysis → запись; успех → exit `0` даже при
@@ -107,12 +119,21 @@ closure (ambient inputs `spec-lint` — глобальный id-index, specs, AD
   `moved`, `existing`); text diff — секции `NEW`, `FIXED`, `MOVED`,
   `EXISTING` + summary counts.
 - `status` в JSON: `new-errors` | `new-diagnostics` | `clean`.
+- Exit `0` у diff означает только «0 **new errors**», а не «0 **new
+  diagnostics**»: new warnings не блокируют. Evidence обязан разделять
+  `summary.new` и `summary.new_errors`; формулировка «0 new diagnostics»
+  допустима только при `summary.new = 0`.
 
 ## Ограничения v1
 
 - Diff сравнивает diagnostics, не семантику кода: подавляет diagnostic с
   тем же fingerprint, но не доказывает semantic equivalence изменённого
   блока. Context hash REQUIREMENT/MODULE_CONTRACT — future change.
+- Schema v1 не имеет structured `related`/`semantic_key`. Агрегированные
+  global diagnostics обязаны кодировать identity в `message`; для
+  `spec-lint duplicate-scen-id` это deterministic file multiset без line
+  numbers. Остаточная неоднозначность внутри одного file multiset и общий
+  structured contract — v1.1 candidate.
 - Нет git-aware scope, scope union, directory-root scanning для
   `bsl-check`.
 - Нет bypass-флага для stale (`--allow-stale` не существует).
