@@ -15,6 +15,11 @@ Verify implementation against change artifacts — advisory-отчёт до arch
 **Advisory, не гейт**: verify ловит семантику, archive — структуру.
 Решение по находкам — за оператором, archive не требует verify.
 
+**Note**: `spec-converge` — experimental parallel пилот (evidence
+discipline, gap types, append-only tasks). Поведение `spec-verify` не
+меняется; канонический вход выбирается после пилота — канон
+`harness/core/docs/ai/spec-workflow.md`.
+
 **Input**: Optionally specify a change name. If omitted, infer from context;
 if vague — prompt via `kit_spec list --json`.
 

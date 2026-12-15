@@ -110,13 +110,57 @@ consumer-overlay ограничен whitelist'ом файлов выше.
   артефакты пишутся раундом author→reviewer→примирение + `*.council.md`
   audit trail. Триггер — явный запрос оператора, не дефолт.
   Механика — в скилле `spec-propose`.
+- **spec-analyze** (experimental, между propose и apply) — **валидация
+  требований**: семантическая проверка артефактов change до реализации
+  (ambiguity, duplication, coverage gaps, governance conflicts и др.).
+  Не проверяет код и реализацию. Скилл `spec-analyze`.
 - **spec-verify** (между apply и archive) — семантическая сверка
   реализации с артефактами: completeness (tasks + spec coverage),
   correctness (инвертированные REMOVED/RENAMED-чеки по baseline
   `specs/<cap>/spec.md`), coherence (design/паттерны). Отчёт advisory —
   archive его не требует. Скилл `spec-verify`.
+- **spec-converge** (experimental, после apply) — **верификация
+  реализации** с evidence discipline: checkbox ≠ evidence, gap types,
+  append-only convergence tasks только после согласия оператора.
+  Experimental parallel пилот к `spec-verify`; канонический вход
+  выбирается после пилота. Скилл `spec-converge`.
 - **Preflight в apply** — незакоммиченные артефакты change → warn
   (apply от незафиксированной версии).
+
+Различие фаз: **validation** требований (`spec-analyze`, до apply) — «правильно
+ли написана спека»; **verification** реализации (`spec-verify`/`spec-converge`,
+после apply) — «код соответствует спеке». Не смешивать критерии в одну
+проверку.
+
+Все semantic-проверки — **manual/advisory**: вызываются только явно, не
+блокируют `spec-apply`, `spec-archive` или оркестратор. Hard gate — только
+отдельным решением оператора после пилота.
+
+### Requirement IDs (forward-only, optional contract)
+
+Минимальная трассировка требование→task для analyze/converge:
+
+- Новые/изменённые requirements в дельте могут получать стабильный ID
+  `<CAP>-REQ-<n>`; `<CAP>` — короткий uppercase-префикс capability,
+  зафиксированный в change (пример: `SPCM` для sale-price-currency-matrix).
+  Совместимость с сопоставлением `spec-verify`/`spec-sync`: для новых
+  requirements допустим префикс `<CAP>-REQ-<n> — <name>`; для
+  MODIFIED/REMOVED существующего baseline имя после `Requirement:` совпадает
+  с baseline.
+- Task, **реализующая** requirement, ссылается на ID в квадратных скобках:
+  `[<CAP>-REQ-<n>]`. Инфраструктурные и проверочные tasks могут быть без ID.
+- Opt-out для конкретного change фиксируется явно в `proposal.md`.
+- Без mass migration старых specs, без registry/graph. Полная
+  traceability-система — отдельный design thread.
+
+### spec-quality-checklist (optional, reviewer-owned)
+
+Шаблон `tools/kit-spec/templates/spec-quality-checklist.md` — проверка
+**качества требований**, не выполнения реализации: `[x]` = «требование
+ясное/полное/проверяемое», не «код работает». Unchecked items advisory.
+Копировать в рискованные changes вручную; триггеры: неоднозначная
+постановка, новая бизнес-логика, документы/проведение/печать/права,
+несколько actors/ролей.
 
 Доктрина **dissolve**: содержимое change по мере реализации максимально
 переносится в кодовую базу (анкеры code-as-spec, комментарии, ADR, docs/).
