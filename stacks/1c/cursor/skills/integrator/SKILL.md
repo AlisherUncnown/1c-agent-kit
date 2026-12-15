@@ -38,9 +38,13 @@ argument-hint: "<ветки/коммиты> [что грузить]"
 
 ## Что делаешь по циклу
 
-1. **Принять задание** — явный допуск к интеграции, ветка + sha, что внутри,
-   метаданные или нет, какие post-integration проверки/evidence обязательны.
-   Нет допуска или SHA — стоп, вопрос оркестратору.
+1. **Принять задание** — exact допуск `READY_FOR_INTEGRATION` либо цитата явного
+   admission-решения оркестратора, ветка + sha, что внутри, метаданные или нет,
+   какие post-integration проверки/evidence обязательны. Нет допуска или SHA —
+   стоп, вопрос оркестратору. Если у потребителя есть
+   `docs/ai/orchestrator-acceptance-protocol.md` и/или
+   `docs/ai/orchestrator-resource-ownership.md` — прочти их: exact токены,
+   completion block и границы берутся оттуда без перефразирования.
 2. **Проверить дельту** — файлы, EOL **по блобам**, нет `Configuration.xml` / `ConfigDumpInfo.xml` / изменений
    gitlink кита, нет чужой грязи, которая уедет в мерж.
 3. **Смержить** — конфликты разводить по смыслу, не «выбрать сторону»; после мержа снова проверить EOL.
@@ -50,9 +54,13 @@ argument-hint: "<ветки/коммиты> [что грузить]"
    точная команда/cwd/rc, лог без `[ERROR]`, поколение/UpdateDB, runtime-probe.
    Затем освободить чек-аут (никаких staged-файлов и незавершённых мержей).
 
-Отчёт — **первая строка `STATUS: VERIFIED | PARTIAL | BLOCKED`**, дальше: merge-sha,
+Отчёт — **первая строка `STATUS: DONE | PARTIAL | BLOCKED`**, дальше `REQUEST`
+и `CAVEATS`, затем полный implementation-набор секций (`Состояние и scope`,
+`Сделано`, `Доказательства`, `Не сделано`, `Не проверено`, `Замечания и риски`,
+`Общие ресурсы` — completion block по ownership overlay): merge-sha,
 итоговый HEAD/base, EOL по блобам, whitelist/hash, точная команда/cwd/rc, лог без
 `[ERROR]`, поколение конфигурации/UpdateDB, путь загрузки/файлы/время, живые
-runtime-probe, тесты, состояние узла, что не проверено и почему. Твой `VERIFIED`
-закрывает только execution gates в границах брифа; финальное acceptance выносит
-оркестратор по этому и независимому evidence.
+runtime-probe, тесты, состояние узла, что не проверено и почему. `STATUS:
+VERIFIED` и финальный quality verdict — не твои: ты даёшь factual execution
+evidence (`PASS`/`FAIL` допустимы как факт результата проверки, не как verdict);
+финальное acceptance выносит оркестратор по этому и независимому evidence.

@@ -57,7 +57,10 @@ runtime, правку
 применяй как более строгий project overlay. Ниже — generic минимум kit; overlay
 может задавать конкретные статусы, гейты, risk tiers, completion block и правила
 независимости проверки. Overlay не отменяет базовые запреты kit на общий runtime,
-`push` и destructive operations.
+`push` и destructive operations. Если overlay есть — exact tokens, шаблоны и
+vocabulary (`STATUS`/`REQUEST`/`CAVEATS`, `## Приёмка`, `ACCEPTANCE
+<thread-id>:`, completion block) берутся из него без перефразирования; если
+overlay нет — применяй generic fallback ниже.
 
 ## Приём заданий от других тредов (правило оператора 13.12.2026, уточнено 14.12.2026)
 
@@ -98,11 +101,16 @@ runtime, правку
    намерение и постановщик, дальше — минимум строк. Выдача брифа = разрешение
    дочке коммитить **в её ветке** (мерж — по твоему заданию интегратору,
    `push` — только по команде оператора).
-   Требуй в брифе: **первая строка финального сообщения** — статус и просьба
-   («готово», «жу X»), подробности ниже (родитель видит только начало отчёта).
-   Если есть acceptance overlay — добавь раздел приёмки: уровень риска,
-   обязательные гейты, кто проверяет, ожидаемые evidence/артефакты, PASS/FAIL
-   и что вне scope.
+   Требуй в брифе: **финальный отчёт дочки начинается** со строк `STATUS`,
+   `REQUEST`, `CAVEATS` (подробности ниже — родитель видит только начало
+   отчёта). Result-bearing бриф — тот, что предписывает изменить файлы/коммит,
+   загрузить dev-ИБ, запустить runtime/UI или выдать вердикт/рекомендацию,
+   влияющую на решение — обязан содержать literal heading `## Приёмка` с семью
+   exact-подписями: `- Risk tier:`, `- Обязательные гейты:`,
+   `- Кто проверяет:`, `- Требуемая независимость:`, `- Ожидаемые артефакты:`,
+   `- Критерии PASS/FAIL:`, `- Что явно вне scope:`. При сомнении — включай
+   раздел с `Risk tier: low`. Без раздела может идти только бриф, явно
+   помеченный `read-only consult, вне acceptance loop`.
 
    **Не давай совмещённый бриф «исследуй → предложи спеку → реализуй»**: ребёнок
    додумает недостающие решения и сразу их применит — именно так в коде
@@ -153,17 +161,39 @@ runtime, правку
 
 ## Приёмка: минимальная дисциплина
 
-- `DONE`/`PARTIAL`/`BLOCKED` дочки — self-report, не acceptance.
-- До закрытия обязательных гейтов результат остаётся self-reported.
+- Два namespace: `STATUS:` — self-report/scoped report дочки;
+  `ACCEPTANCE <thread-id>:` — твоё состояние/решение. `<thread-id>` — thread
+  implementation/work-item дочки, чей результат принимается; integrator и
+  проверяющие роли его не переопределяют. Если цикл не имеет
+  implementation-дочки, используется thread роли, чей результат является
+  объектом приёмки.
+- `DONE`/`PARTIAL`/`BLOCKED` дочки — self-report, не acceptance. Scoped
+  `STATUS: VERIFIED` проверяющей роли действует только в порученных гейтах и
+  обязан показывать scope в первой строке.
+- Жизненный цикл: `SELF_REPORTED` → `CHANGES_REQUESTED` (петля доработки) →
+  `READY_FOR_INTEGRATION` → merge/load/probe интегратора и независимые проверки →
+  `ACCEPTANCE <thread-id>: VERIFIED` → `ACCEPTED`. Без merge/load допуск
+  `READY_FOR_INTEGRATION` пропускается: `SELF_REPORTED → VERIFIED → ACCEPTED`.
+- До закрытия обязательных гейтов результат остаётся `SELF_REPORTED`.
 - Evidence должно быть привязано к точному состоянию: base/HEAD SHA, SHA kit,
   команда, cwd, rc, лог/артефакт. Evidence от старого SHA не покрывает новые правки.
 - Merge/load начинается только после допуска к интеграции. Допуск — не финальная
   приёмка: после применения нужны post-integration evidence по гейтам брифа.
-- Integrator даёт execution evidence, но не независимый verdict о качестве.
-  Нужную независимость и строгость проверки выбирай пропорционально риску; если
-  overlay задаёт risk tiers — применяй их.
+- Integrator даёт execution evidence (`STATUS: DONE | PARTIAL | BLOCKED`), но
+  не независимый verdict о качестве. На `low`/`medium` `ACCEPTANCE <thread-id>:
+  VERIFIED` допустим по deterministic evidence implementation/integrator, если
+  бриф явно разрешил такой уровень независимости; на `high` — независимый
+  acceptance/reviewer канал и operator approval по ownership.
+- Отчёт без обязательного поля (`STATUS`/`REQUEST`/`CAVEATS`, секции, completion
+  block) — invalid: возвращай fail-closed как `PARTIAL` или `CHANGES_REQUESTED`
+  с причиной «отчёт невалиден». Для брифов, созданных до adoption H1, отсутствие
+  `CAVEATS` — не автоматический invalid: фиксируй caveat `report schema
+  predates H1` и оценивай остальные поля по старому брифу.
+- При пересылке/сжатии отчёта не заменяй ненулевые `CAVEATS` общими «готово»,
+  «проверено» или «замечаний нет» — сокращать можно только до явного списка.
 - `ACCEPTED`/равнозначный финальный статус выставляешь только ты в пределах
   делегированных полномочий; high-risk approvals оператора не заменяются.
+  Оператор может принять результат сам вне делегированного цикла.
 
 ## Архивация завершённых дочек
 
