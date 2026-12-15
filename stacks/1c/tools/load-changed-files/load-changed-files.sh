@@ -857,7 +857,13 @@ ibcmd_import_conf() {
     if [[ "${PROJECT_OS}" == "linux" ]]; then
         mv "$listfile_src" "$listfile"
     else
-        iconv -f UTF-8 -t CP1251 "$listfile_src" > "$listfile" && rm -f "$listfile_src"
+        if ! iconv -f UTF-8 -t CP1251 "$listfile_src" > "$listfile" 2>/dev/null; then
+            log "ERROR" "ibcmd: не удалось преобразовать список файлов в CP1251: $listfile_src"
+            rm -f -- "$listfile" "$listfile_src"
+            _IBCMD_LISTFILE=""
+            return 1
+        fi
+        rm -f -- "$listfile_src"
     fi
 
     local listfile_cmd
@@ -867,7 +873,9 @@ ibcmd_import_conf() {
         listfile_cmd=$(unix_to_win_path "$listfile")
     fi
 
-    local cmd="cat \"$listfile_cmd\" | \"$IBCMD_CMD\" infobase config import files $IBCMD_DB_ARGS $IBCMD_AUTH $no_check --base-dir=\"$base_dir_cmd\" $partial_sw > \"$LOAD_LOG_FILE\" 2>&1"
+    # Редирект stdin вместо `cat ... | ibcmd`: с pipefail=off код cat терялся,
+    # а без pipefail отказ cat мог выглядеть как пустой список.
+    local cmd="\"$IBCMD_CMD\" infobase config import files $IBCMD_DB_ARGS $IBCMD_AUTH $no_check --base-dir=\"$base_dir_cmd\" $partial_sw < \"$listfile_cmd\" > \"$LOAD_LOG_FILE\" 2>&1"
     log "INFO" "Выполнение команды (ibcmd, импорт conf по списку через stdin): $cmd"
     : > "$LOAD_LOG_FILE"
     run_1c_command "$cmd"
@@ -944,6 +952,7 @@ read_1c_log_text() {
 # Возвращает код исходной команды, а при rc=0 и ошибках в логе — 1.
 ibcmd_check_log_errors() {
     local rc="$1" label="${2:-ibcmd}" log_file="${3:-$LOAD_LOG_FILE}"
+    local warn_no_success="${4:-true}"
     local text err_lines err_count
     [[ $rc -ne 0 ]] && return $rc
     [[ -f "$log_file" && -s "$log_file" ]] || return 0
@@ -953,7 +962,7 @@ ibcmd_check_log_errors() {
         | head -10 || true)
     if [[ -n "$err_lines" ]]; then
         err_count=$(printf '%s\n' "$err_lines" | grep -c . || true)
-        log "ERROR" "ibcmd ($label): код возврата 0, но в логе есть ошибки ($err_count) — прогон НЕУСПЕШЕН"
+        log "ERROR" "$label: код возврата 0, но в логе есть ошибки ($err_count) — прогон НЕУСПЕШЕН"
         while IFS= read -r err_line; do
             [[ -n "$err_line" ]] && log "ERROR" "  $err_line"
         done <<< "$err_lines"
@@ -961,9 +970,9 @@ ibcmd_check_log_errors() {
     fi
     # Нет ни ошибок, ни подтверждения успеха (лог пуст/оборван/незнакомый формат):
     # не валим вслепую (другие версии/локали платформы), но громко предупреждаем.
-    if ! printf '%s\n' "$text" \
+    if [[ "$warn_no_success" == "true" ]] && ! printf '%s\n' "$text" \
         | grep -qE 'успешно заверш[её]н|не требуется|successfully completed|not required'; then
-        log "WARN" "ibcmd ($label): код возврата 0, но в логе нет подтверждения успеха — проверьте $log_file"
+        log "WARN" "$label: код возврата 0, но в логе нет подтверждения успеха — проверьте $log_file"
     fi
     return 0
 }
@@ -3443,6 +3452,8 @@ if [[ "$has_conf_changes" == "true" ]]; then
             : > "$LOAD_LOG_FILE"
             run_1c_command "$COMMAND"
             load_exit_code=$?
+            ibcmd_check_log_errors "$load_exit_code" "загрузка conf (designer)" "$LOAD_LOG_FILE" "false" \
+                || load_exit_code=$?
         fi
     else
         # Full-resync: полная загрузка conf/ целиком, без -partial и -listFile.
@@ -3462,6 +3473,8 @@ if [[ "$has_conf_changes" == "true" ]]; then
             : > "$LOAD_LOG_FILE"
             run_1c_command "$COMMAND"
             load_exit_code=$?
+            ibcmd_check_log_errors "$load_exit_code" "полная загрузка conf (designer)" "$LOAD_LOG_FILE" "false" \
+                || load_exit_code=$?
         fi
     fi
     restore_load_hide_files
@@ -3540,6 +3553,8 @@ if [[ "$has_extension_changes" == "true" ]]; then
             : > "$LOAD_LOG_FILE"
             run_1c_command "$COMMAND"
             load_exit_code=$?
+            ibcmd_check_log_errors "$load_exit_code" "загрузка расширения $extension_name (designer)" \
+                "$LOAD_LOG_FILE" "false" || load_exit_code=$?
         fi
         if [[ $load_exit_code -ne 0 ]]; then
             log "ERROR" "Загрузка расширения $extension_name завершилась с ошибкой (код: $load_exit_code)"
@@ -3585,6 +3600,8 @@ if [[ "$UPDATE_DB" == "true" ]]; then
                 : > "$LOAD_LOG_FILE"
                 run_1c_command "$COMMAND"
                 update_db_exit_code=$?
+                ibcmd_check_log_errors "$update_db_exit_code" "UpdateDB расширения $extension_name (designer)" \
+                    "$LOAD_LOG_FILE" "false" || update_db_exit_code=$?
             fi
             if [[ $update_db_exit_code -ne 0 ]]; then
                 log "ERROR" "Обновление расширения $extension_name в БД завершилось с ошибкой (код: $update_db_exit_code)"
@@ -3609,6 +3626,8 @@ if [[ "$UPDATE_DB" == "true" ]]; then
             : > "$LOAD_LOG_FILE"
             run_1c_command "$COMMAND"
             update_db_exit_code=$?
+            ibcmd_check_log_errors "$update_db_exit_code" "UpdateDB основной конфигурации (designer)" \
+                "$LOAD_LOG_FILE" "false" || update_db_exit_code=$?
         fi
         if [[ $update_db_exit_code -ne 0 ]] && log_has_http_clients "$LOAD_LOG_FILE"; then
             # Два разных повода, общей у них только реакция (force-retry):
@@ -3636,6 +3655,8 @@ if [[ "$UPDATE_DB" == "true" ]]; then
                     : > "$LOAD_LOG_FILE"
                     run_1c_command "$COMMAND"
                     update_db_exit_code=$?
+                    ibcmd_check_log_errors "$update_db_exit_code" "UpdateDB основной конфигурации (designer, force)" \
+                        "$LOAD_LOG_FILE" "false" || update_db_exit_code=$?
                 fi
                 [[ $update_db_exit_code -eq 0 ]] && log "SUCCESS" "UpdateDB с принудительным завершением сеансов прошёл"
             else
