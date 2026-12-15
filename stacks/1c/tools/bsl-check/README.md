@@ -115,6 +115,48 @@ Windows-путём. Docker Desktop превращает его в `/mnt/host/c/.
 `BSL_LANGUAGE_SERVER` в контейнер или sidecar `--local`. На 42 sandbox не
 гоняют: `python harness/stacks/1c/tools/bsl-check/check-bsl.py` на хосте.
 
+## Baseline (snapshot/diff)
+
+`--write-baseline FILE` и `--baseline FILE` — native флаги поверх общего
+engine [`harness/core/tools/baseline-diff/`](../../../../core/tools/baseline-diff/README.md)
+(schema v1). Доказательство «0 новых ошибок» без ручного сравнения вывода:
+pre-existing diagnostics подавляются по fingerprint, сдвиг строк → `moved`.
+
+```bash
+# snapshot до правок (записывает exit 0 даже при diagnostics)
+python harness/stacks/1c/tools/bsl-check/check-bsl.py \
+  --min-severity Warning \
+  --write-baseline .tmp/<change>/bsl-before.json \
+  conf/CommonModules/яя_конст/Ext/Module.bsl
+
+# после правок — тот же scope и тот же --min-severity
+python harness/stacks/1c/tools/bsl-check/check-bsl.py \
+  --min-severity Warning \
+  --baseline .tmp/<change>/bsl-before.json \
+  conf/CommonModules/яя_конст/Ext/Module.bsl
+```
+
+Правила v1:
+
+- **Strict explicit scope**: только positional `.bsl` paths; changed-files
+  discovery и `--stdin` с baseline-флагами запрещены; валидация до
+  `prepare_sources()` и до `no .bsl files` early-exit.
+- Snapshot и diff — с **одинаковым `--min-severity`**; mismatch делает
+  baseline stale через config identity (вместе с hash
+  `bsl-language-server.json` и mode `analyze`).
+- **Exit codes**: write → `0` при успехе записи, `2` при ошибке; diff →
+  `1` только при **new errors**, `0` при new warnings/existing/fixed/moved,
+  `2` при missing/corrupt/stale baseline или scope mismatch.
+- **Newly-created / deleted файлы**: новый файл в scope → rc `2`
+  (проверяй его отдельным plain mode); удалённый вход → rc `2` fail-closed.
+- Text diff — секции `NEW`/`FIXED`/`MOVED`/`EXISTING` + summary; JSON —
+  machine contract (`status`, `summary`, списки).
+- Fingerprint **чувствителен к тексту `message`** diagnostic: смена текста
+  правилом = `fixed`+`new`, не `existing`.
+- `tool_version` — фактический `version:` из `launcher --version`
+  (fallback `BSLLS_VERSION`); результат кэшируется в пределах процесса —
+  JVM не спавнится повторно в одном invocation.
+
 ## Конфиг правил
 
 [`bsl-language-server.json`](bsl-language-server.json). Схема:

@@ -96,11 +96,41 @@ host Python.
 
 Linux workspace: rebuild образа, linux-дерево копируется на `docker build`.
 
+## Baseline evidence («0 новых ошибок»)
+
+Приёмка оркестратора требует сравнения с baseline для pre-existing
+ошибок модуля (протокол приёмки G1). Порядок:
+
+```bash
+# 1) snapshot ДО правок (тот же scope и --min-severity, что будет в diff)
+python harness/stacks/1c/tools/bsl-check/check-bsl.py \
+  --write-baseline .tmp/<change>/bsl-before.json conf/Path/Module.bsl
+
+# 2) правки .bsl …
+
+# 3) diff ПОСЛЕ правок — тот же explicit scope и тот же --min-severity
+python harness/stacks/1c/tools/bsl-check/check-bsl.py \
+  --baseline .tmp/<change>/bsl-before.json conf/Path/Module.bsl
+```
+
+- diff rc `0` = нет новых **errors** (new warnings не блокируют);
+  секции `NEW`/`FIXED`/`MOVED`/`EXISTING` + summary — в отчёт как evidence
+  (команда snapshot, команда diff, cwd, rc, counts, путь к baseline-файлу).
+- rc `2` = scope/stale ошибка: другой набор входов, изменённый конфиг,
+  missing baseline — пересними snapshot, не «проглатывай».
+- **Strict scope**: только explicit `.bsl` paths (без discovery/`--stdin`);
+  **newly-created** файл не добавляй в baseline scope — проверяй его
+  отдельным plain mode (любая его diagnostic = новая). **Deleted** вход
+  → rc `2` fail-closed.
+- Engine и contract: `harness/core/tools/baseline-diff/README.md`.
+
 ## Коды возврата
 
-- `0` — нет диагностик не ниже `--min-severity`.
-- `1` — есть диагностики не ниже `--min-severity`.
-- `2` — ошибка запуска или конфигурации.
+- `0` — нет диагностик не ниже `--min-severity` (или baseline diff без
+  new errors / успешный `--write-baseline`).
+- `1` — есть диагностики не ниже `--min-severity` (или new errors в diff).
+- `2` — ошибка запуска или конфигурации (в т.ч. missing/corrupt/stale
+  baseline, scope mismatch).
 
 ## Инварианты для агента
 

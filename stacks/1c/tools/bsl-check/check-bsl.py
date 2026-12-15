@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -160,7 +163,7 @@ class DiagnosticItem:
     root: str
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Check BSL code with local bsl-language-server.",
     )
@@ -225,7 +228,20 @@ def parse_args() -> argparse.Namespace:
         action="store_false",
         help="Disable summary in text output.",
     )
-    return parser.parse_args()
+    baseline_group = parser.add_mutually_exclusive_group()
+    baseline_group.add_argument(
+        "--write-baseline",
+        metavar="FILE",
+        default=None,
+        help="Write baseline snapshot FILE for explicit .bsl paths.",
+    )
+    baseline_group.add_argument(
+        "--baseline",
+        metavar="FILE",
+        default=None,
+        help="Diff diagnostics vs baseline FILE (strict scope).",
+    )
+    return parser.parse_args(argv)
 
 
 def run_git(args: list[str]) -> list[str]:
@@ -534,12 +550,238 @@ def print_json_output(
     print(json.dumps(payload, ensure_ascii=False))
 
 
+# --- baseline-diff (SBD): strict explicit scope, engine внутри harness ------
+
+
+_baseline_engine_cache = None
+
+
+def load_baseline_engine():
+    """Lazy import baseline_diff engine (harness/core/tools/baseline-diff).
+
+    Plain mode его не трогает. None → engine не найден (caller → rc 2).
+    """
+    global _baseline_engine_cache
+    if _baseline_engine_cache is not None:
+        return _baseline_engine_cache
+    candidates = [
+        TOOL_DIR.parents[3] / "core" / "tools" / "baseline-diff" / "baseline_diff.py",
+        REPO_ROOT / "tools" / "baseline-diff" / "baseline_diff.py",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location(
+                "baseline_diff", candidate
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _baseline_engine_cache = module
+            return module
+    return None
+
+
+_VERSION_LINE_RE = re.compile(r"^version:\s*(\S+)\s*$", re.MULTILINE)
+_LAUNCHER_VERSION_CACHE: str | None = None
+
+
+def parse_launcher_version(text: str) -> str | None:
+    """'version: x.y.z' в stdout/stderr launcher --version; Java warnings пропускаем."""
+    match = _VERSION_LINE_RE.search(text)
+    return match.group(1) if match else None
+
+
+def _query_launcher_version(launcher: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            [str(launcher), "--version"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_launcher_version(f"{result.stdout}\n{result.stderr}")
+
+
+def launcher_version(args: argparse.Namespace) -> str:
+    """Фактическая версия launcher; fallback — BSLLS_VERSION pin.
+
+    Кэшируется в пределах процесса — не spawn JVM повторно в одном
+    baseline invocation.
+    """
+    global _LAUNCHER_VERSION_CACHE
+    if _LAUNCHER_VERSION_CACHE:
+        return _LAUNCHER_VERSION_CACHE
+    version = None
+    try:
+        launcher = resolve_bsl_ls(explicit_launcher_arg(args.bsl_ls))
+    except BslCheckError:
+        launcher = None
+    if launcher is not None:
+        version = _query_launcher_version(launcher)
+    if not version:
+        try:
+            version = read_bslls_pin()
+        except BslCheckError:
+            version = "unknown"
+    _LAUNCHER_VERSION_CACHE = version
+    return version
+
+
+def validate_baseline_invocation(args: argparse.Namespace) -> list[str] | None:
+    """Strict scope validation baseline invocation.
+
+    Выполняется до prepare_sources() и до 'no .bsl files' early-exit.
+    Возвращает canonical repo-relative items или None (plain mode).
+    """
+    if not (args.write_baseline or args.baseline):
+        return None
+    if args.stdin:
+        raise BslCheckError(
+            "--baseline/--write-baseline are incompatible with --stdin"
+        )
+    if args.which:
+        raise BslCheckError(
+            "--baseline/--write-baseline are incompatible with --which"
+        )
+    if not args.paths:
+        raise BslCheckError(
+            "--baseline/--write-baseline require explicit .bsl paths; "
+            "changed-files discovery is not allowed in baseline mode"
+        )
+    items: list[str] = []
+    for raw in args.paths:
+        path = resolve_input_path(raw)
+        if path.suffix.lower() != ".bsl":
+            raise BslCheckError(
+                f"baseline scope accepts explicit .bsl files only: {raw}"
+            )
+        if not path.is_file():
+            raise BslCheckError(
+                f"baseline input is missing or deleted (fail-closed): "
+                f"{display_path(path)}"
+            )
+        try:
+            rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            raise BslCheckError(
+                f"baseline input outside repository root: {raw}"
+            )
+        items.append(rel)
+    return sorted(set(items))
+
+
+def baseline_config_identity(args: argparse.Namespace) -> dict:
+    """Config identity: hash bsl-language-server.json (или null), min_severity, mode."""
+    config_hash = None
+    if CONFIG_PATH.exists():
+        config_hash = "sha256:" + hashlib.sha256(
+            CONFIG_PATH.read_bytes()
+        ).hexdigest()
+    return {
+        "tool": "bsl-check",
+        "mode": "analyze",
+        "min_severity": args.min_severity,
+        "config": config_hash,
+    }
+
+
+def diagnostic_to_dict(item: DiagnosticItem) -> dict:
+    """DiagnosticItem → schema v1 dict; без temp/host paths и без display root."""
+    return {
+        "path": item.path,
+        "line": item.line,
+        "column": item.column,
+        "severity": item.severity,
+        "code": item.code,
+        "message": item.message,
+    }
+
+
+def run_baseline_mode(
+    args: argparse.Namespace,
+    scope_items: list[str],
+    diagnostics: list[DiagnosticItem],
+) -> int:
+    """Snapshot (--write-baseline) или strict diff (--baseline)."""
+    engine = load_baseline_engine()
+    if engine is None:
+        raise BslCheckError(
+            "baseline-diff engine not found "
+            "(harness/core/tools/baseline-diff или tools/baseline-diff) — "
+            "run 'python harness/tools/kit-layout/kit_layout.py apply .'"
+        )
+    scope = engine.canonical_scope("explicit-files", scope_items)
+    config = baseline_config_identity(args)
+    tool_version = launcher_version(args)
+    current = [diagnostic_to_dict(item) for item in diagnostics]
+
+    if args.write_baseline:
+        try:
+            engine.write_baseline(
+                args.write_baseline,
+                tool="bsl-check",
+                tool_version=tool_version,
+                config=config,
+                scope=scope,
+                diagnostics=current,
+            )
+        except (OSError, engine.BaselineError) as exc:
+            raise BslCheckError(f"baseline write failed: {exc}") from exc
+        if args.format == "json":
+            print(json.dumps(
+                {"baseline_written": args.write_baseline,
+                 "diagnostics": len(current)},
+                ensure_ascii=False,
+            ))
+        else:
+            print(
+                f"BSL baseline written: {args.write_baseline} "
+                f"({len(current)} diagnostics, scope: {len(scope_items)} file(s))"
+            )
+        return 0
+
+    try:
+        baseline = engine.load_baseline(
+            args.baseline,
+            expected_tool="bsl-check",
+            tool_version=tool_version,
+            config=config,
+            scope=scope,
+        )
+    except engine.BaselineError as exc:
+        raise BslCheckError(str(exc)) from exc
+    diff = engine.diff_diagnostics(baseline["diagnostics"], current)
+    if args.format == "json":
+        print(json.dumps(engine.build_json_diff(diff), ensure_ascii=False))
+    else:
+        print(engine.render_text_diff(diff))
+    return 1 if engine.has_new_errors(diff) else 0
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
 
     args = parse_args()
+    try:
+        # Strict scope/engine проверки baseline invocation — до --which,
+        # до prepare_sources() и до 'no .bsl files' early-exit.
+        baseline_scope = validate_baseline_invocation(args)
+        if baseline_scope is not None and load_baseline_engine() is None:
+            raise BslCheckError(
+                "baseline-diff engine not found "
+                "(harness/core/tools/baseline-diff или tools/baseline-diff) — "
+                "run 'python harness/tools/kit-layout/kit_layout.py apply .'"
+            )
+    except BslCheckError as error:
+        print(f"BSL check error: {error}", file=sys.stderr)
+        return 2
     if args.which:
         try:
             print(resolve_bsl_ls(explicit_launcher_arg(args.bsl_ls)))
@@ -563,6 +805,12 @@ def main() -> int:
 
         run_analyzer(args, src_dir, out_dir)
         diagnostics = collect_diagnostics(load_report(out_dir), mapping, args.min_severity)
+
+        if baseline_scope is not None:
+            # Baseline diagnostics — из того же severity-фильтрованного
+            # internal set, что plain run, до rendering/truncation.
+            return run_baseline_mode(args, baseline_scope, diagnostics)
+
         temp_directory = str(tmp_dir) if args.keep_temp else None
 
         if args.keep_temp and args.format != "json":

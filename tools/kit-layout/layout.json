@@ -34,7 +34,8 @@
         "sandbox",
         "docs-links",
         "adr",
-        "arch-rules"
+        "arch-rules",
+        "baseline-diff"
       ],
       "local_manifest": ".kit/local-tools.txt"
     },
