@@ -9,6 +9,10 @@ description: >-
 
 # UI 1С через Answer42
 
+Роль: UI-driver для exploration / diagnostics / ad-hoc / fallback — живой
+осмотр формы, HTML/DOM-интроспекция, доказательные скриншоты. Canonical
+regression runner выбирает проект-потребитель (kit его не навязывает).
+
 Канон и ограничения: [answer42.md](../../../docs/ai/answer42.md).
 Эксплуатация сервиса: [tools/answer42/README.md](../../../tools/answer42/README.md).
 

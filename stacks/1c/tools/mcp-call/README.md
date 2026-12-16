@@ -40,7 +40,7 @@ bash tools/mcp-call/mcp-call.sh query_post '{"query": "ВЫБРАТЬ 1"}'
 bash tools/mcp-call/mcp-call.sh --server prod_dt version_get
 
 # Прямой URL (минует конфиг MCP; заголовки JWT не подставляются)
-bash tools/mcp-call/mcp-call.sh --url http://127.0.0.1/demo.dt/hs/mcp version_get
+bash tools/mcp-call/mcp-call.sh --url http://<host>/<публикация>/hs/mcp version_get
 
 # BSL во фрагменте (аргументы из файла — UTF-8, без $(cat) в bash)
 bash tools/mcp-call/mcp-call.sh execute_code_safe_transaction @path/to/args.json

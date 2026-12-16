@@ -5,9 +5,11 @@
 (`1cv8c /TESTMANAGER` + `/TESTCLIENT`). Поднимается как StreamableHTTP-сервис,
 вызовы — через [`tools/mcp-call`](../mcp-call/README.md).
 
-Назначение: проверить живую форму (открыть, кликнуть, заполнить, прочитать
+Назначение: UI-driver для exploration / diagnostics / ad-hoc / fallback —
+проверить живую форму (открыть, кликнуть, заполнить, прочитать
 таблицу/динамический список, снять скриншот) там, где веб-клиент (`/web-test`)
-не даёт нужного сценария или нужен именно клиент тестирования.
+не даёт нужного сценария или нужен именно клиент тестирования. Выбор canonical
+regression runner — политика проекта-потребителя.
 
 ## Требования
 
@@ -104,7 +106,7 @@ editable`) и ответ на заведомо битую ссылку
 
 | Ключ | Зачем |
 | --- | --- |
-| `ANSWER42_MCP_URL` | endpoint сервера, напр. `http://127.0.0.1:9010/mcp` (порт берётся отсюда) |
+| `ANSWER42_MCP_URL` | endpoint сервера, формат `http://<host>:<port>/mcp` (порт берётся отсюда); значение — только из `.env` |
 | `ANSWER42_ACCOUNT_ID` | namespace credential-стора; **должен совпадать** с account в `~/.answer42-credentials.json` |
 | `ANSWER42_TOKEN` | Bearer для StreamableHTTP; только в `.env` |
 | `ANSWER42_EXTRA_ARGS` | доп. аргументы сервера. RAG с 0.10 выключен по умолчанию — `--disable-rag` не нужен (deprecated); включение — `--enable-rag` |

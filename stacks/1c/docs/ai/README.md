@@ -74,11 +74,11 @@ web/build/autotest:
 
 | Файл | Зачем |
 | --- | --- |
-| [answer42.md](answer42.md) | UI 1С через клиент тестирования (Answer42): когда применять, цикл агента, безопасность |
+| [answer42.md](answer42.md) | UI-driver 1С через клиент тестирования (Answer42): exploration/diagnostics/ad-hoc/fallback; canonical regression runner — политика потребителя |
 
 Tool: `harness/stacks/1c/tools/answer42/` (`answer42.ps1` / `answer42.sh`, `smoke.py`,
 `version_check.py`), skill: `harness/stacks/1c/cursor/skills/answer42-ui/`. Потребитель:
-`.env` ключи `ANSWER42_*`, запись в `.mcp.json`, сервис на `127.0.0.1:9010`.
+`.env` ключи `ANSWER42_*`, запись в `.mcp.json`, endpoint сервиса — `ANSWER42_MCP_URL`.
 Минимум `answer42>=0.11.1`; свежесть сборки — `answer42.sh check` (и строка
 `version` в `status`), диагностика в `kit-doctor` (проверка 12).
 
